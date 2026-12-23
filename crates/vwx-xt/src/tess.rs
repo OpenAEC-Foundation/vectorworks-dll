@@ -493,6 +493,14 @@ fn curved(mesh: &mut Mesh, loops: &[Vec<P3>], s: &Surface, sign: f64) -> Result<
     }
     // the outside ring
     let outer = match around.len() {
+        // the whole sphere, with all loops as holes in it
+        0 if all_holes(s, &plain, sign) => {
+            let (Some(mut ring), Some(at)) = (whole(s), seam(&plain, period)) else {
+                return Err("the holes leave no room to cut the sphere open");
+            };
+            ring.shift_u(at);
+            ring
+        }
         0 if !plain.is_empty() => {
             let scale = s.scale(plain[0].corners[0].uv[usize::from(!swap)]);
             let scale = if swap { [scale[1], scale[0]] } else { scale };
@@ -538,6 +546,15 @@ fn curved(mesh: &mut Mesh, loops: &[Vec<P3>], s: &Surface, sign: f64) -> Result<
     } else {
         Err("the loops cross in parameter space")
     }
+}
+
+/// The loops on a sphere, none of them around its axis, are all holes: a loop has a part of the
+/// sphere on either side, and the face is left of it. (A ball on a stick has one loop, which runs
+/// clockwise seen from outside.)
+fn all_holes(s: &Surface, plain: &[Ring], sign: f64) -> bool {
+    let turn = |r: &Ring| sign * area2(&r.corners.iter().map(|c| c.uv).collect::<Vec<_>>());
+    // (not a sliver, whose turn says nothing)
+    matches!(s.kind, surface::Kind::Sphere { .. }) && plain.iter().all(|r| turn(r) < 0.0) && plain.iter().any(|r| turn(r) < -1e-6)
 }
 
 /// Where in `u` (or the parameter that goes around) a cut across the face meets none of the
@@ -887,6 +904,35 @@ mod tests {
         assert!(mesh.positions.iter().any(|p| dist(*p, [0.0, 0.0, 1.0]) < 1e-9));
         assert!(mesh.positions.iter().all(|p| (len(*p) - 1.0).abs() < 1e-9 && p[2] > z - 1e-9));
         assert!(consistent(&mesh, |p| p));
+    }
+
+    #[test]
+    fn sphere_loops_beside_the_axis_have_the_face_on_their_left() {
+        let s = upright(Kind::Sphere { radius: 1.0 });
+        // circles 30 degrees around the direction at `turn` in the equator, counter-clockwise
+        // seen from outside; one of them crosses the end of the period of u
+        let (sin, cos) = (TAU / 12.0).sin_cos();
+        let ring = |turn: f64, reverse: bool| {
+            let mut ring: Vec<P3> = circle(cos, sin, reverse).iter().map(|p| [p[2], p[0], p[1]]).collect();
+            ring.iter_mut().for_each(|p| *p = [p[0] * turn.cos() - p[1] * turn.sin(), p[0] * turn.sin() + p[1] * turn.cos(), p[2]]);
+            ring
+        };
+        let cap = TAU * (1.0 - cos);
+        for turn in [0.0, 1.0, TAU / 2.0, 4.0] {
+            for (loops, sign, expected) in [
+                (vec![ring(turn, false)], 1.0, cap),
+                (vec![ring(turn, true)], 1.0, 2.0 * TAU - cap),
+                (vec![ring(turn, true), ring(turn + 2.0, true)], 1.0, 2.0 * TAU - 2.0 * cap),
+                // a hollow: the face looks to the centre, and its loop turns the other way
+                (vec![ring(turn, false)], -1.0, 2.0 * TAU - cap),
+            ] {
+                let mut mesh = Mesh::default();
+                assert_eq!(curved(&mut mesh, &loops, &s, sign), Ok(()));
+                assert!((area(&mesh) / expected - 1.0).abs() < 0.04, "{turn} {} {expected}", area(&mesh));
+                assert!(mesh.positions.iter().all(|p| (len(*p) - 1.0).abs() < 1e-9));
+                assert!(consistent(&mesh, |p| mul(p, sign)));
+            }
+        }
     }
 
     #[test]
