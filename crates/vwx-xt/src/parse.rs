@@ -19,11 +19,15 @@
 //! short string when the pointer class is 0, one more byte when the field is of variable
 //! length), `Z` end. A type not in the base schema: a count, name and description (short
 //! strings), then the fields in that form.
+//!
+//! Without embedded layouts (a schema name of three parts, `SCH_1200000_12006`) the nodes are laid
+//! out as the schema the name ends in has them ([`crate::older`]).
 
 use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
 
+use crate::older::{self, Base};
 use crate::schema;
 
 /// What went wrong, with the offset in the data.
@@ -261,13 +265,14 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// The layout of node type `code` as the file gives it at the first node of that type.
-fn layout(r: &mut Reader, code: u16, embedded: bool) -> Result<Def> {
+/// The layout of node type `code`: as the file gives it at the first node of that type when the
+/// layouts are `embedded`, that of the schema `from` otherwise.
+fn layout(r: &mut Reader, code: u16, embedded: bool, from: Base) -> Result<Def> {
     let base = schema::base(code);
     let base_fields = |fields: &[schema::Field]| fields.iter().map(|&(name, kind, count)| FieldDef { name: name.into(), kind, count }).collect::<Vec<_>>();
     if !embedded {
-        return match base {
-            Some((name, fields)) => Ok(Def { code, name: name.into(), fields: base_fields(fields) }),
+        return match older::layout(from, code) {
+            Some((name, fields)) => Ok(Def { code, name: name.into(), fields }),
             None => r.fail(format!("node type {code} is not in the base schema")),
         };
     }
@@ -322,6 +327,7 @@ pub fn parse(data: &[u8]) -> Result<File> {
     if embedded {
         r.i16()?; // highest node type
     }
+    let from = Base::of(&schema_name);
     r.i32()?; // user field size: 0 in the files seen
     let mut defs: HashMap<u16, Rc<Def>> = HashMap::new();
     let mut nodes = HashMap::new();
@@ -337,7 +343,7 @@ pub fn parse(data: &[u8]) -> Result<File> {
         let def = match defs.get(&code) {
             Some(d) => d.clone(),
             None => {
-                let d = Rc::new(layout(&mut r, code, embedded)?);
+                let d = Rc::new(layout(&mut r, code, embedded, from)?);
                 defs.insert(code, d.clone());
                 d
             }
@@ -481,6 +487,24 @@ pub(crate) mod tests {
         assert_eq!(def.int("type_id"), Some(9000));
         assert_eq!(def.many("legal_owners").len(), 17);
         assert_eq!(def.many("fields"), [Value::Int(1)]);
+    }
+
+    #[test]
+    fn older_schemas_have_their_own_layouts() {
+        // FIN: 12006 starts with attributes_groups, 9008 with the loop
+        let fin = |w: &mut Writer| {
+            w.ptr(4).ptr(7).ptr(9).ptr(15).ptr(0).ptr(10).ptr(0).ptr(0).u8(b'+');
+        };
+        let mut w = Writer::header("SCH_1200000_12006");
+        w.i16(17).ptr(6).ptr(0);
+        fin(&mut w);
+        let file = parse(&w.end()).unwrap();
+        assert_eq!((file.node(6).unwrap().ptr("loop"), file.node(6).unwrap().ptr("vertex"), file.len), (4, 15, w.0.len()));
+        let mut w = Writer::header("SCH_901297_9008");
+        w.i16(17).ptr(6);
+        fin(&mut w);
+        let file = parse(&w.end()).unwrap();
+        assert_eq!((file.node(6).unwrap().ptr("loop"), file.node(6).unwrap().ptr("vertex"), file.len), (4, 15, w.0.len()));
     }
 
     #[test]

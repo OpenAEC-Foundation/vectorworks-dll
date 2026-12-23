@@ -1,5 +1,6 @@
 //! Parasolid XT neutral binary: the solid bodies a Vectorworks file keeps for walls, slabs, CSG
-//! solids and other solids.
+//! solids and other solids. Bodies of older versions, as MicroStation files hold them, are read too
+//! ([`older`]).
 //!
 //! - [`parse`]: the nodes of the data (topology and geometry of a boundary representation);
 //! - [`tessellate`]: the triangles of the faces of a body;
@@ -11,6 +12,7 @@
 pub mod curve;
 pub mod geom;
 pub mod nurbs;
+pub mod older;
 pub mod parse;
 pub mod schema;
 pub mod surface;
