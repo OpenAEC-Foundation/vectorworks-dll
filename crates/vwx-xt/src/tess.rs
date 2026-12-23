@@ -522,6 +522,7 @@ fn curved(mesh: &mut Mesh, loops: &[Vec<P3>], s: &Surface, sign: f64) -> Result<
             if ta + tb != 0 {
                 return Err("two loops around the axis the same way");
             }
+            let b = if matches!(s.kind, surface::Kind::Torus { .. }) { other_side(&a, ta, b, sign, swap) } else { b };
             band(s, a, ta, b, tb, period)
         }
         _ => return Err("more than two loops around the axis"),
@@ -598,6 +599,18 @@ fn cap(s: &Surface, mut ring: Ring, turns: i32, up: bool, period: f64, swap: boo
     Some(ring)
 }
 
+/// Two loops around a torus have a part of it on either side. The face is left of its loops (as
+/// for [`cap`]): moves loop `b` by whole turns to the side of loop `a` that the face is on.
+fn other_side(a: &Ring, turns: i32, mut b: Ring, sign: f64, swap: bool) -> Ring {
+    let middle = |r: &Ring| r.corners.iter().map(|c| c.uv[1]).sum::<f64>() / r.corners.len().max(1) as f64;
+    let up = ((turns > 0) == (sign > 0.0)) != swap;
+    let gap = (middle(&b) - middle(a)).rem_euclid(TAU);
+    let by = middle(a) + if up { gap } else { gap - TAU } - middle(&b);
+    b.corners.iter_mut().for_each(|c| c.uv[1] += by);
+    b
+}
+
+/// The part of a surface between two loops around it, as one ring.
 fn band(s: &Surface, mut a: Ring, ta: i32, mut b: Ring, tb: i32, period: f64) -> Ring {
     close_around(&mut a, ta, period);
     let end = a.corners[a.corners.len() - 1].uv;
@@ -949,6 +962,11 @@ mod tests {
             let r = p[0].hypot(p[1]);
             [p[0] * (1.0 - 2.0 / r), p[1] * (1.0 - 2.0 / r), p[2]]
         }));
+        // the same circles the other way round bound the rest of the torus
+        let mut mesh = Mesh::default();
+        assert_eq!(curved(&mut mesh, &[tube(0.0, false), tube(1.0, true)], &s, 1.0), Ok(()));
+        assert!((area(&mesh) / (TAU * 0.5 * 2.0 * (TAU - 1.0)) - 1.0).abs() < 0.03, "{}", area(&mesh));
+        assert!(mesh.positions.iter().all(|p| p[1].atan2(p[0]).rem_euclid(TAU) > 1.0 - 1e-9 || p[1].abs() < 1e-9));
     }
 
     #[test]
