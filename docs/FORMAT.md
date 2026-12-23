@@ -317,7 +317,10 @@ line, circle, B-curve, ...). The field layout of each node type is the base sche
 edit sequence the file gives at the first node of the type; the reference prints later structs
 for `LIST` and `POINTER_LIS_BLOCK`, whose 13006 layouts were found from those edit sequences
 (`tools/gen_xt_schema.py`). The corpus holds 67 714 bodies in type 114 records, written by 65
-versions of the modeller (schemas 19008 to 38101); all of them parse. (Bytes that look like the
+versions of the modeller (schemas 19008 to 38101); all of them parse. Data of other programs may
+name a schema in three parts, `SCH_<modeller>_<schema>`: it has no edit sequences, and the last
+part is the schema that lays the nodes out. `older.rs` has what differs in 9008 and 12006, found
+from the bodies in MicroStation files. (Bytes that look like the
 start of a body turn up elsewhere too, 74 times in the corpus: a record format keeps what was
 in memory after its field names. Those are not bodies.)
 
